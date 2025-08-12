@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>High-Card Gambit — Stick Figure Card Game</title>
+<style>
+  :root{--bg:#0e1530;--panel:#12203a;--accent:#f6c85f;--muted:#cbd5e1}
+  body{margin:0;font-family:Inter,Segoe UI,Arial;background:var(--bg);color:var(--muted);display:flex;align-items:center;justify-content:center;height:100vh}
+  .container{width:940px;background:linear-gradient(180deg,#07102888, #071028);border-radius:12px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  h1{color:var(--accent);font-size:20px;margin:0}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{background:var(--panel);color:var(--muted);border:1px solid rgba(255,255,255,.06);padding:8px 12px;border-radius:8px;cursor:pointer}
+  button:active{transform:translateY(1px)}
+  #canvasWrap{display:flex;gap:18px;align-items:flex-start}
+  canvas{background:linear-gradient(#244, #122);border-radius:8px}
+  .info{width:300px;padding:12px;background:#081427;border-radius:8px;border:1px solid rgba(255,255,255,.03)}
+  .stat{display:flex;justify-content:space-between;margin-bottom:8px;font-size:14px}
+  .bet-controls{display:flex;gap:8px;align-items:center;margin-top:10px}
+  input[type=range]{width:140px}
+  .message{margin-top:12px;font-size:14px;min-height:40px}
+  .small{font-size:12px;color:#9fb2cc}
+  footer{margin-top:12px;text-align:right;font-size:12px;color:#425a78}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>High-Card Gambit — Stick Figure Showdown</h1>
+    <div class="controls">
+      <button id="dealBtn">Deal</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+  </header>
+
+  <div id="canvasWrap">
+    <canvas id="gameCanvas" width="560" height="360"></canvas>
+
+    <div class="info">
+      <div class="stat"><div>Player Chips</div><div id="playerChips">100</div></div>
+      <div class="stat"><div>AI Chips</div><div id="aiChips">100</div></div>
+      <div class="stat"><div>Current Bet</div><div id="currentBet">10</div></div>
+
+      <div class="bet-controls">
+        <button id="betDown">-</button>
+        <input id="betRange" type="range" min="1" max="100" value="10" />
+        <button id="betUp">+</button>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button id="allInBtn">All-in</button>
+        <button id="foldBtn">Fold</button>
+      </div>
+
+      <div class="message" id="message">Place a bet and press Deal.</div>
+      <div class="small">Rules: place a bet, press Deal. Higher card wins the pot. Ties split the pot. Folding gives half the bet to opponent.</div>
+    </div>
+  </div>
+
+  <footer>Stick figures react based on win/lose. Cards: A (high) down to 2 (low).</footer>
+</div>
+
+<script>
+(() => {
+  // Canvas + drawing
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  // Game state
+  let playerChips = 100;
+  let aiChips = 100;
+  let currentBet = 10;
+  let deck = [];
+  let playerCard = null;
+  let aiCard = null;
+  let messageEl = document.getElementById('message');
+
+  // UI elements
+  const playerChipsEl = document.getElementById('playerChips');
+  const aiChipsEl = document.getElementById('aiChips');
+  const currentBetEl = document.getElementById('currentBet');
+  const betRange = document.getElementById('betRange');
+  const dealBtn = document.getElementById('dealBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const betDown = document.getElementById('betDown');
+  const betUp = document.getElementById('betUp');
+  const allInBtn = document.getElementById('allInBtn');
+  const foldBtn = document.getElementById('foldBtn');
+
+  function syncUI(){
+    playerChipsEl.textContent = playerChips;
+    aiChipsEl.textContent = aiChips;
+    currentBetEl.textContent = currentBet;
+    betRange.max = Math.max(1, Math.min(playerChips, 100));
+    betRange.value = Math.min(currentBet, betRange.max);
+  }
+
+  // Build deck (ranks 2..14 where 14=A)
+  function buildDeck(){
+    const suits = ['♠','♥','♦','♣'];
+    const ranks = [
+      {v:14,label:'A'}, {v:13,label:'K'}, {v:12,label:'Q'}, {v:11,label:'J'},
+      {v:10,label:'10'}, {v:9,label:'9'}, {v:8,label:'8'}, {v:7,label:'7'},
+      {v:6,label:'6'}, {v:5,label:'5'}, {v:4,label:'4'}, {v:3,label:'3'}, {v:2,label:'2'}
+    ];
+    const d = [];
+    for(const s of suits){
+      for(const r of ranks) d.push({suit:s,rank:r.label,val:r.v});
+    }
+    return d;
+  }
+
+  function shuffle(arr){
+    for(let i = arr.length -1; i>0; i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+
+  // Simple drawing helpers
+  function clear(){
+    ctx.fillStyle = '#071427';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+  }
+
+  function drawTable(){
+    // table gradient
+    const g = ctx.createLinearGradient(0,0,0,canvas.height);
+    g.addColorStop(0,'#0a2140');
+    g.addColorStop(1,'#042034');
+    ctx.fillStyle = g;
+    roundRect(ctx,20,20,520,320,12,true,false);
+    // center pot region
+    ctx.fillStyle = 'rgba(255,255,255,0.02)';
+    roundRect(ctx,190,120,180,120,10,true,false);
+    ctx.fillStyle = '#9fb2cc';
+    ctx.font = '14px Inter, Arial';
+    ctx.fillText('Pot', 270, 138);
+  }
+
+  // Draw a card at x,y (face up)
+  function drawCard(x,y,w,h,card){
+    // card rect
+    ctx.fillStyle = '#fff';
+    roundRect(ctx,x,y,w,h,8,true,false);
+    // border
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x+0.5,y+0.5,w-1,h-1);
+
+    if(!card) return;
+    // suit and rank display
+    ctx.fillStyle = (card.suit==='♥' || card.suit==='♦')? '#d33' : '#111';
+    ctx.font = '20px Georgia, serif';
+    ctx.fillText(card.rank, x+12, y+28);
+    ctx.font = '28px Georgia, serif';
+    ctx.fillText(card.suit, x + w - 34, y + h - 16);
+
+    // big center suit
+    ctx.globalAlpha = 0.12;
+    ctx.font = '110px Georgia, serif';
+    ctx.fillText(card.suit, x+ (w/2) - 34, y+h/2 + 34);
+    ctx.globalAlpha = 1;
+  }
+
+  // Round rect helper
+  function roundRect(ctx, x, y, width, height, radius, fill, stroke) {
+    if (typeof stroke === 'undefined') stroke = true;
+    if (typeof radius === 'undefined') radius = 5;
+    if (typeof radius === 'number') {
+      radius = {tl: radius, tr: radius, br: radius, bl: radius};
+    } else {
+      var defaultRadius = {tl: 0, tr: 0, br: 0, bl: 0};
+      for (var side in defaultRadius) radius[side] = radius[side] || defaultRadius[side];
+    }
+    ctx.beginPath();
+    ctx.moveTo(x + radius.tl, y);
+    ctx.lineTo(x + width - radius.tr, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius.tr);
+    ctx.lineTo(x + width, y + height - radius.br);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius.br, y + height);
+    ctx.lineTo(x + radius.bl, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius.bl);
+    ctx.lineTo(x, y + radius.tl);
+    ctx.quadraticCurveTo(x, y, x + radius.tl, y);
+    ctx.closePath();
+    if (fill) ctx.fill();
+    if (stroke) ctx.stroke();
+  }
+
+  // Stick figure drawing with expression
+  function drawStickFigure(x,y,scale=1, mood='neutral', label='Player'){
+    // head
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(scale,scale);
+    // body line
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, -34, 18, 0, Math.PI*2); // head
+    ctx.stroke();
+
+    // face depending on mood
+    ctx.beginPath();
+    if(mood === 'happy'){
+      ctx.arc(-6,-32,2,0,Math.PI*2);
+      ctx.arc(6,-32,2,0,Math.PI*2);
+      ctx.moveTo(-8,-22);
+      ctx.quadraticCurveTo(0,-16,8,-22);
+    } else if(mood === 'sad'){
+      ctx.arc(-6,-32,2,0,Math.PI*2);
+      ctx.arc(6,-32,2,0,Math.PI*2);
+      ctx.moveTo(-8,-18);
+      ctx.quadraticCurveTo(0,-26,8,-18);
+    } else if(mood === 'surprised'){
+      ctx.arc(0,-26,3.5,0,Math.PI*2);
+    } else {
+      // neutral
+      ctx.arc(-6,-32,2,0,Math.PI*2);
+      ctx.arc(6,-32,2,0,Math.PI*2);
+      ctx.moveTo(-5,-20);
+      ctx.lineTo(5,-20);
+    }
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0,-16); ctx.lineTo(0,10); // torso
+    ctx.moveTo(0,0); ctx.lineTo(-18,22); // left leg
+    ctx.moveTo(0,0); ctx.lineTo(18,22); // right leg
+    ctx.moveTo(0,-6); ctx.lineTo(-24,-6); // left arm
+    ctx.moveTo(0,-6); ctx.lineTo(24,-6); // right arm
+    ctx.stroke();
+
+    // label
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.font = '14px Inter, Arial';
+    ctx.fillText(label, -24, 40);
+
+    ctx.restore();
+  }
+
+  // Render whole scene
+  function renderScene(options = {}) {
+    clear();
+    drawTable();
+
+    // pot text
+    ctx.fillStyle = '#dfefff';
+    ctx.font = '26px Inter, Arial';
+    ctx.fillText(`Pot: ${options.pot ?? 0}`, 240, 200);
+
+    // draw cards
+    // player's card lower-left
+    drawCard(110, 210, 84, 120, options.playerCard);
+    // AI card upper-right
+    drawCard(366, 30, 84, 120, options.aiCard);
+
+    // draw stick figures
+    drawStickFigure(110, 300, 0.9, options.playerMood ?? 'neutral', 'You');
+    drawStickFigure(430, 80, 0.9, options.aiMood ?? 'neutral', 'AI');
+
+    // card labels
+    ctx.fillStyle = '#9fb2cc';
+    ctx.font = '12px Inter, Arial';
+    ctx.fillText('Your Card', 110, 205);
+    ctx.fillText("AI's Card", 366, 24);
+  }
+
+  // Game logic: translate deck draw to winner
+  function compareCards(pc, ac){
+    if(pc.val > ac.val) return 1;
+    if(pc.val < ac.val) return -1;
+    return 0;
+  }
+
+  // AI simple bet strategy (not used now, just for future)
+  function aiDecideBet(){
+    return Math.min(aiChips, currentBet);
+  }
+
+  // Deal flow
+  function deal(){
+    if(playerChips <= 0){ messageEl.textContent = "You're broke — Reset to play again."; return; }
+    if(currentBet > playerChips) currentBet = playerChips;
+    if(currentBet > aiChips) currentBet = Math.min(currentBet, aiChips);
+
+    // Build and shuffle deck if needed
+    deck = buildDeck();
+    shuffle(deck);
+
+    // Both ante currentBet into pot
+    const pot = currentBet * 2;
+    playerChips -= currentBet;
+    aiChips -= currentBet;
+
+    // Draw cards
+    playerCard = deck.pop();
+    aiCard = deck.pop();
+
+    // Determine winner
+    const cmp = compareCards(playerCard, aiCard);
+    let playerMood = 'neutral';
+    let aiMood = 'neutral';
+    if(cmp === 1){
+      // player wins pot
+      playerChips += pot;
+      messageEl.textContent = `You win! Your ${playerCard.rank}${playerCard.suit} beats AI's ${aiCard.rank}${aiCard.suit}. +${pot} chips.`;
+      playerMood = 'happy'; aiMood = 'sad';
+    } else if(cmp === -1){
+      aiChips += pot;
+      messageEl.textContent = `You lose. Your ${playerCard.rank}${playerCard.suit} lost to AI's ${aiCard.rank}${aiCard.suit}. -${currentBet} chips.`;
+      playerMood = 'sad'; aiMood = 'happy';
+    } else {
+      // tie: split
+      playerChips += currentBet;
+      aiChips += currentBet;
+      messageEl.textContent = `Tie. Both drew ${playerCard.rank}. Bets returned.`;
+      playerMood = 'surprised'; aiMood = 'surprised';
+    }
+
+    syncUI();
+    renderScene({playerCard, aiCard, pot, playerMood, aiMood});
+    checkGameOver();
+  }
+
+  function fold(){
+    // player folds: loses half the bet to AI (less harsh)
+    const lose = Math.ceil(currentBet / 2);
+    playerChips -= lose;
+    aiChips += lose;
+    messageEl.textContent = `You folded. You forfeit ${lose} chips to AI.`;
+    playerCard = null; aiCard = null;
+    renderScene({playerCard:null, aiCard:null, pot:0, playerMood:'sad', aiMood:'happy'});
+    syncUI();
+    checkGameOver();
+  }
+
+  function allIn(){
+    currentBet = playerChips;
+    betRange.value = currentBet;
+    syncUI();
+    messageEl.textContent = `All-in! Bet set to ${currentBet}. Press Deal.`;
+  }
+
+  function resetGame(){
+    playerChips = 100;
+    aiChips = 100;
+    currentBet = 10;
+    playerCard = null; aiCard = null;
+    messageEl.textContent = "Game reset. Place your bet and press Deal.";
+    syncUI();
+    renderScene({playerCard:null, aiCard:null, pot:0});
+  }
+
+  function checkGameOver(){
+    if(playerChips <= 0){
+      messageEl.textContent = "You lost all chips. Press Reset to play again.";
+    } else if(aiChips <= 0){
+      messageEl.textContent = "AI is broke. You win the match! Press Reset to play again.";
+    }
+  }
+
+  // Attach handlers
+  dealBtn.addEventListener('click', () => {
+    deal();
+  });
+  resetBtn.addEventListener('click', resetGame);
+  betRange.addEventListener('input', (e)=>{
+    currentBet = Math.max(1, Math.min(playerChips, Number(e.target.value)));
+    currentBetEl.textContent = currentBet;
+  });
+  betDown.addEventListener('click', ()=>{
+    currentBet = Math.max(1, currentBet - 1);
+    betRange.value = currentBet;
+    syncUI();
+  });
+  betUp.addEventListener('click', ()=>{
+    currentBet = Math.min(playerChips, currentBet + 1);
+    betRange.value = currentBet;
+    syncUI();
+  });
+  allInBtn.addEventListener('click', allIn);
+  foldBtn.addEventListener('click', fold);
+
+  // initial render
+  syncUI();
+  renderScene({playerCard:null, aiCard:null, pot:0});
+  messageEl.textContent = "Place a bet and press Deal. Good luck!";
+})();
+</script>
+</body>
+</html>
